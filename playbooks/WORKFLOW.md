@@ -21,8 +21,8 @@ computations) while maintaining high mathematical rigor and clean repository hyg
    document `Builds-on: #<PR>` explicitly in the PR body.
 4. **Never Touch a Shared Working Tree:** Use `scripts/lts_submit.py`
    (`GIT_INDEX_FILE` + `git commit-tree`) to build and push clean PR commits directly
-   off `origin/main` without modifying your local checkout or colliding with parallel
-   agents.
+   off `upstream/main` (or `origin/main` when no `upstream` remote exists) without
+   modifying your local checkout or colliding with parallel agents.
 
 ---
 

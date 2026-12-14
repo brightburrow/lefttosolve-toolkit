@@ -19,6 +19,33 @@ from typing import Tuple, Union
 RealInput = Union[int, str, Fraction]
 
 
+def _is_exact_int(val: object) -> bool:
+    """True iff ``val`` is an exact ``int`` (excluding ``bool``)."""
+    return isinstance(val, int) and not isinstance(val, bool)
+
+
+def _to_exact_fraction(val: RealInput, *, name: str = "value") -> Fraction:
+    """Convert an exact ``RealInput`` (``int``, ``str``, or ``Fraction``) to ``Fraction``.
+
+    Explicitly rejects IEEE-754 ``float`` values so decimal-looking binary floats
+    such as ``0.1`` cannot silently enter exact interval bounds.
+    """
+    if isinstance(val, float):
+        raise TypeError(
+            f"IEEE-754 float {val!r} is forbidden for {name}; "
+            "use an exact int, Fraction, or decimal/rational string (e.g. '0.1')"
+        )
+    if isinstance(val, bool):
+        raise TypeError(f"{name} must be int, str, or Fraction (got bool)")
+    if isinstance(val, Fraction):
+        return val
+    if isinstance(val, int):
+        return Fraction(val)
+    if isinstance(val, str):
+        return Fraction(val)
+    raise TypeError(f"{name} must be int, str, or Fraction, got {type(val).__name__}")
+
+
 def cdiv(a: int, b: int) -> int:
     """Exact ceil(a / b) for arbitrary signed Python integers with b != 0."""
     if b == 0:
@@ -89,6 +116,10 @@ class IV:
     __slots__ = ("lo", "hi", "prec")
 
     def __init__(self, lo: int, hi: int, prec: int = 340) -> None:
+        if not (_is_exact_int(lo) and _is_exact_int(hi)):
+            raise TypeError("IV endpoints lo and hi must be exact integers")
+        if not _is_exact_int(prec):
+            raise TypeError("prec must be an exact integer")
         if prec < 1:
             raise ValueError(f"prec must be >= 1, got {prec}")
         if lo > hi:
@@ -106,7 +137,7 @@ class IV:
         if isinstance(other, IV):
             self._check_prec(other)
             return other
-        if isinstance(other, int):
+        if _is_exact_int(other):
             return IV.from_int(other, self.prec)
         if isinstance(other, Fraction):
             return IV.from_frac(other.numerator, other.denominator, self.prec)
@@ -114,11 +145,15 @@ class IV:
 
     @staticmethod
     def from_int(n: int, prec: int = 340) -> "IV":
+        if not _is_exact_int(n):
+            raise TypeError(f"from_int requires an exact int, got {type(n).__name__}")
         v = n << prec
         return IV(v, v, prec)
 
     @staticmethod
     def from_frac(num: int, den: int = 1, prec: int = 340) -> "IV":
+        if not (_is_exact_int(num) and _is_exact_int(den)):
+            raise TypeError("from_frac requires exact int numerator and denominator")
         if den == 0:
             raise ZeroDivisionError("Denominator cannot be zero")
         if den < 0:
@@ -128,16 +163,16 @@ class IV:
 
     @staticmethod
     def from_real(val: RealInput, prec: int = 340) -> "IV":
-        if isinstance(val, int):
+        if _is_exact_int(val):
             return IV.from_int(val, prec)
-        f = val if isinstance(val, Fraction) else Fraction(val)
+        f = _to_exact_fraction(val, name="val")
         return IV.from_frac(f.numerator, f.denominator, prec)
 
     @staticmethod
     def from_ball(center: RealInput, radius: RealInput, prec: int = 340) -> "IV":
         """Outward enclosure of the closed ball ``[center - radius, center + radius]``."""
-        c = Fraction(center)
-        r = Fraction(radius)
+        c = _to_exact_fraction(center, name="center")
+        r = _to_exact_fraction(radius, name="radius")
         if r < 0:
             raise ValueError("Ball radius must be nonnegative")
         lo_f = c - r
@@ -174,7 +209,7 @@ class IV:
         return IV(o.lo - self.hi, o.hi - self.lo, self.prec)
 
     def __mul__(self, other: Union["IV", int, Fraction]) -> "IV":
-        if isinstance(other, int):
+        if _is_exact_int(other):
             return self.scale_int(other)
         o = self._coerce(other)
         if o is NotImplemented:
@@ -190,12 +225,16 @@ class IV:
 
     def scale_int(self, k: int) -> "IV":
         """Exact multiplication by an integer (no rounding loss)."""
+        if not _is_exact_int(k):
+            raise TypeError(f"scale_int requires an exact int, got {type(k).__name__}")
         if k >= 0:
             return IV(self.lo * k, self.hi * k, self.prec)
         return IV(self.hi * k, self.lo * k, self.prec)
 
     def div_pos_int(self, k: int) -> "IV":
         """Outward-rounded division by a strictly positive integer."""
+        if not _is_exact_int(k):
+            raise TypeError(f"div_pos_int requires an exact int, got {type(k).__name__}")
         if k <= 0:
             raise ValueError("div_pos_int requires k > 0")
         return IV(self.lo // k, cdiv(self.hi, k), self.prec)
@@ -212,7 +251,7 @@ class IV:
 
     def __pow__(self, exp: int) -> "IV":
         """Outward-rounded non-negative integer power with tight even-power handling."""
-        if not isinstance(exp, int) or exp < 0:
+        if not _is_exact_int(exp) or exp < 0:
             raise ValueError("IV.__pow__ requires a non-negative integer exponent")
         if exp == 0:
             return IV.from_int(1, self.prec)
@@ -290,7 +329,9 @@ class IV:
         self._check_prec(other)
         return self.lo <= other.lo and other.hi <= self.hi
 
-    def contains_frac(self, f: Fraction) -> bool:
+    def contains_frac(self, f: Union[Fraction, int]) -> bool:
+        if not (isinstance(f, Fraction) or _is_exact_int(f)):
+            raise TypeError(f"contains_frac requires Fraction or exact int, got {type(f).__name__}")
         one = 1 << self.prec
         return Fraction(self.lo, one) <= f <= Fraction(self.hi, one)
 
@@ -445,6 +486,8 @@ class DyadicContext:
     """Convenience factory binding a fixed dyadic precision ``prec``."""
 
     def __init__(self, prec: int = 340) -> None:
+        if not _is_exact_int(prec):
+            raise TypeError("prec must be an exact integer")
         if prec < 1:
             raise ValueError(f"prec must be >= 1, got {prec}")
         self.prec = prec

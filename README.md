@@ -144,8 +144,9 @@ python3 scripts/lts_ci_check.py \
 ### 6. Push clean PR commits without touching your working tree
 
 `scripts/lts_submit.py` uses a temporary `GIT_INDEX_FILE` + `git commit-tree` to stage
-only the explicitly listed files directly on top of `origin/main`—leaving your local
-checkout, current branch, and `.git/index` untouched:
+only the explicitly listed files directly on top of `upstream/main` (falling back to
+`origin/main` when no `upstream` remote is configured)—leaving your local checkout,
+current branch, and `.git/index` untouched:
 
 ```bash
 # Dry-run first (creates commit locally and verifies exact diff without pushing)

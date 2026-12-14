@@ -34,11 +34,14 @@ VALID_STATUSES = (
 )
 
 
+TOOLKIT_ROOT = Path(__file__).resolve().parent.parent
+
+
 def default_ledger_path() -> Path:
     env = os.environ.get("LTS_LEDGER")
     if env:
-        return Path(env)
-    return Path.cwd() / "state" / "ledger.jsonl"
+        return Path(env).expanduser()
+    return TOOLKIT_ROOT / "state" / "ledger.jsonl"
 
 
 def load_entries(path: Path) -> List[Dict[str, Any]]:
@@ -133,7 +136,12 @@ def cmd_stats(args: argparse.Namespace, path: Path) -> int:
 
 def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(description="Append-only JSONL ledger for Left to Solve runs.")
-    ap.add_argument("--ledger", type=Path, default=None, help="Path to ledger.jsonl (default: $LTS_LEDGER or ./state/ledger.jsonl)")
+    ap.add_argument(
+        "--ledger",
+        type=Path,
+        default=None,
+        help="Path to ledger.jsonl (default: $LTS_LEDGER or <toolkit>/state/ledger.jsonl)",
+    )
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     rec = sub.add_parser("record", help="Append a status transition event")

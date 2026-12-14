@@ -75,6 +75,39 @@ class TestKrawczyk(unittest.TestCase):
         self.assertTrue(sq.re.d[0].contains_frac(Fraction(6)))
         self.assertTrue(sq.im.d[0].contains_frac(Fraction(4)))
 
+    def test_rejects_float_center_radius_and_ad_arithmetic(self) -> None:
+        with self.assertRaises(TypeError):
+            krawczyk_certify(
+                lambda z: [z[0].sqr() - 2],
+                center=[1.4142135623730951],  # type: ignore[list-item]
+                radius=Fraction(1, 10**6),
+                prec=160,
+            )
+        with self.assertRaises(TypeError):
+            krawczyk_certify(
+                lambda z: [z[0].sqr() - 2],
+                center=["1.4142135623730951"],
+                radius=1e-6,  # type: ignore[arg-type]
+                prec=160,
+            )
+
+        ctx = DyadicContext(120)
+        x = AD.var(ctx.int(3), 0, 1)
+        for fn in (
+            lambda: x + 0.1,  # type: ignore[operator]
+            lambda: 0.1 + x,  # type: ignore[operator]
+            lambda: x - 0.1,  # type: ignore[operator]
+            lambda: 0.1 - x,  # type: ignore[operator]
+            lambda: x * 0.1,  # type: ignore[operator]
+            lambda: 0.1 * x,  # type: ignore[operator]
+            lambda: x / 0.1,  # type: ignore[operator]
+            lambda: 0.1 / x,  # type: ignore[operator]
+            lambda: x + True,  # type: ignore[operator]
+            lambda: True - x,  # type: ignore[operator]
+        ):
+            with self.assertRaises(TypeError):
+                fn()
+
 
 if __name__ == "__main__":
     unittest.main()

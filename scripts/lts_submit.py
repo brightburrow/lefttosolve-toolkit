@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Clean-tree GIT_INDEX_FILE commit & push helper for Left to Solve PRs.
 
-Builds a commit directly on top of a base ref (default: ``origin/main``) using a
-temporary ``GIT_INDEX_FILE``, staging ONLY the explicitly specified files from
-outside or inside the repo. Never modifies the working tree, checked-out branch,
-or ``.git/index``—making it safe when multiple agents or parallel PRs share a clone.
+Builds a commit directly on top of a base ref (default: ``upstream/main`` when an
+``upstream`` remote exists, otherwise ``origin/main``) using a temporary
+``GIT_INDEX_FILE``, staging ONLY the explicitly specified files from outside or
+inside the repo. Never modifies the working tree, checked-out branch, or
+``.git/index``—making it safe when multiple agents or parallel PRs share a clone.
 
 By default, runs in dry-run mode (creates the commit object locally, verifies the
 exact changed file list against ``--base``, and prints the commit SHA without
@@ -66,6 +67,12 @@ def parse_file_specs(specs: List[str]) -> List[Tuple[str, Path]]:
     return out
 
 
+def resolve_default_base(repo_dir: Path) -> str:
+    """Prefer ``upstream/main`` when an ``upstream`` remote exists, else ``origin/main``."""
+    remotes = {line.strip() for line in git(repo_dir, ["remote"]).splitlines() if line.strip()}
+    return "upstream/main" if "upstream" in remotes else "origin/main"
+
+
 def build_clean_commit(
     repo_dir: Path,
     base_ref: str,
@@ -76,7 +83,10 @@ def build_clean_commit(
     remote: str = "origin",
 ) -> Tuple[str, str, List[str]]:
     if fetch:
-        git(repo_dir, ["fetch", remote, "--prune"])
+        remotes = {line.strip() for line in git(repo_dir, ["remote"]).splitlines() if line.strip()}
+        base_remote = base_ref.split("/", 1)[0] if "/" in base_ref else None
+        fetch_remote = base_remote if base_remote in remotes else remote
+        git(repo_dir, ["fetch", fetch_remote, "--prune"])
 
     base_sha = git(repo_dir, ["rev-parse", "--verify", f"{base_ref}^{{commit}}"])
 
@@ -110,7 +120,11 @@ def build_clean_commit(
 def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(description="Clean-tree GIT_INDEX_FILE commit and push helper.")
     ap.add_argument("--repo-dir", type=Path, required=True, help="Local git repository clone")
-    ap.add_argument("--base", default="origin/main", help="Base ref to build the commit on (default: origin/main)")
+    ap.add_argument(
+        "--base",
+        default=None,
+        help="Base ref to build the commit on (default: upstream/main if 'upstream' remote exists, else origin/main)",
+    )
     ap.add_argument("--remote", default="origin", help="Git remote to push to (default: origin)")
     ap.add_argument("--branch", required=True, help="Target remote branch name (without refs/heads/)")
     ap.add_argument("--message", required=True, help="Commit message")
@@ -129,10 +143,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.branch.startswith("refs/") or args.branch in ("main", "master"):
         raise SystemExit(f"Refusing unsafe branch name: {args.branch}")
 
+    base_ref = args.base or resolve_default_base(args.repo_dir)
     specs = parse_file_specs(args.files)
     base_sha, commit_sha, changed = build_clean_commit(
         args.repo_dir,
-        args.base,
+        base_ref,
         specs,
         args.message,
         fetch=args.fetch,
@@ -150,7 +165,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     print(json.dumps({
         "repo_dir": str(args.repo_dir),
-        "base_ref": args.base,
+        "base_ref": base_ref,
         "base_sha": base_sha,
         "commit_sha": commit_sha,
         "branch": args.branch,

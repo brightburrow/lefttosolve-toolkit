@@ -9,9 +9,17 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from fractions import Fraction
-from typing import Callable, List, Sequence, Tuple, Union
+from typing import Callable, List, Optional, Sequence, Tuple, Union
 
-from .dyadic_iv import DyadicContext, IV, RealInput, cdiv, fmt_upper_sci
+from .dyadic_iv import (
+    DyadicContext,
+    IV,
+    RealInput,
+    _is_exact_int,
+    _to_exact_fraction,
+    cdiv,
+    fmt_upper_sci,
+)
 
 
 class KrawczykError(RuntimeError):
@@ -59,11 +67,21 @@ class AD:
         if isinstance(other, IV):
             self.v._check_prec(other)
             return AD.const(other, len(self.d))
-        if isinstance(other, int):
+        if _is_exact_int(other):
             return AD.const(IV.from_int(other, self.prec), len(self.d))
         if isinstance(other, Fraction):
             return AD.const(IV.from_frac(other.numerator, other.denominator, self.prec), len(self.d))
         return NotImplemented
+
+    def _scalar_to_iv(self, other: object) -> Optional[IV]:
+        if isinstance(other, IV):
+            self.v._check_prec(other)
+            return other
+        if _is_exact_int(other):
+            return IV.from_int(other, self.prec)
+        if isinstance(other, Fraction):
+            return IV.from_frac(other.numerator, other.denominator, self.prec)
+        return None
 
     def __neg__(self) -> "AD":
         return AD(-self.v, tuple(-x for x in self.d))
@@ -72,8 +90,8 @@ class AD:
         return self
 
     def __add__(self, other: Union["AD", IV, int, Fraction]) -> "AD":
-        if isinstance(other, (IV, int, Fraction)):
-            iv = other if isinstance(other, IV) else IV.from_real(other, self.prec)
+        iv = self._scalar_to_iv(other)
+        if iv is not None:
             return AD(self.v + iv, self.d)
         o = self._coerce(other)
         if o is NotImplemented:
@@ -84,8 +102,8 @@ class AD:
         return self.__add__(other)
 
     def __sub__(self, other: Union["AD", IV, int, Fraction]) -> "AD":
-        if isinstance(other, (IV, int, Fraction)):
-            iv = other if isinstance(other, IV) else IV.from_real(other, self.prec)
+        iv = self._scalar_to_iv(other)
+        if iv is not None:
             return AD(self.v - iv, self.d)
         o = self._coerce(other)
         if o is NotImplemented:
@@ -93,14 +111,16 @@ class AD:
         return AD(self.v - o.v, tuple(a - b for a, b in zip(self.d, o.d)))
 
     def __rsub__(self, other: Union[IV, int, Fraction]) -> "AD":
-        iv = other if isinstance(other, IV) else IV.from_real(other, self.prec)
+        iv = self._scalar_to_iv(other)
+        if iv is None:
+            return NotImplemented
         return AD(iv - self.v, tuple(-x for x in self.d))
 
     def __mul__(self, other: Union["AD", IV, int, Fraction]) -> "AD":
-        if isinstance(other, int):
+        if _is_exact_int(other):
             return self.scale_int(other)
-        if isinstance(other, (IV, Fraction)):
-            iv = other if isinstance(other, IV) else IV.from_real(other, self.prec)
+        iv = self._scalar_to_iv(other)
+        if iv is not None:
             return AD(self.v * iv, tuple(x * iv for x in self.d))
         o = self._coerce(other)
         if o is NotImplemented:
@@ -122,7 +142,7 @@ class AD:
         return AD(self.v.sqr(), tuple(two_v * da for da in self.d))
 
     def __pow__(self, exp: int) -> "AD":
-        if not isinstance(exp, int) or exp < 0:
+        if not _is_exact_int(exp) or exp < 0:
             raise ValueError("AD.__pow__ requires a non-negative integer exponent")
         if exp == 0:
             return AD.const(IV.from_int(1, self.prec), len(self.d))
@@ -135,8 +155,8 @@ class AD:
         return AD(v_pow, tuple(dv_fac * da for da in self.d))
 
     def __truediv__(self, other: Union["AD", IV, int, Fraction]) -> "AD":
-        if isinstance(other, (IV, int, Fraction)):
-            iv = other if isinstance(other, IV) else IV.from_real(other, self.prec)
+        iv = self._scalar_to_iv(other)
+        if iv is not None:
             return AD(self.v / iv, tuple(da / iv for da in self.d))
         o = self._coerce(other)
         if o is NotImplemented:
@@ -146,7 +166,9 @@ class AD:
         return AD(q, tuple((da - q * db) / ov for da, db in zip(self.d, o.d)))
 
     def __rtruediv__(self, other: Union[IV, int, Fraction]) -> "AD":
-        iv = other if isinstance(other, IV) else IV.from_real(other, self.prec)
+        iv = self._scalar_to_iv(other)
+        if iv is None:
+            return NotImplemented
         return AD.const(iv, len(self.d)).__truediv__(self)
 
     def sqrt(self) -> "AD":
@@ -293,7 +315,7 @@ def krawczyk_certify(
     n = len(center)
     if n == 0:
         raise ValueError("center must be non-empty")
-    delta = Fraction(radius)
+    delta = _to_exact_fraction(radius, name="radius")
     if delta <= 0:
         raise ValueError("radius must be strictly positive")
 
@@ -365,8 +387,9 @@ def krawczyk_certify(
     total_disp = eta + q * delta
     if not (total_disp < delta):
         ratio = total_disp / delta
+        ratio_hi_int = cdiv(ratio.numerator << prec, ratio.denominator)
         raise KrawczykError(
-            f"Krawczyk inclusion failed: (eta + q*Delta)/Delta = {float(ratio):.6e} is not < 1"
+            f"Krawczyk inclusion failed: (eta + q*Delta)/Delta <= {fmt_upper_sci(ratio_hi_int, prec, 4)} is not < 1"
         )
 
     inclusion_ratio = total_disp / delta

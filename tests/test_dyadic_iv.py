@@ -84,6 +84,41 @@ class TestDyadicIV(unittest.TestCase):
         self.assertTrue(prod.im.contains_zero())
         self.assertTrue(z.abs_sq().contains_frac(expected))
 
+    def test_rejects_float_and_bool_inputs(self) -> None:
+        ctx = DyadicContext(120)
+        # Exact decimal string encloses 1/10 accurately
+        tenth = ctx.real("0.1")
+        self.assertTrue(tenth.contains_frac(Fraction(1, 10)))
+
+        # Binary float inputs must be rejected across all constructors & helpers
+        for fn in (
+            lambda: IV.from_real(0.1),
+            lambda: ctx.real(0.1),
+            lambda: IV.from_ball(0.1, "0.01"),
+            lambda: IV.from_ball("0.1", 0.01),
+            lambda: ctx.ball(0.1, 0.01),
+            lambda: IV.from_int(1.0),  # type: ignore[arg-type]
+            lambda: IV.from_frac(1.0, 2),  # type: ignore[arg-type]
+            lambda: IV.from_frac(1, 2.0),  # type: ignore[arg-type]
+            lambda: IV(0.0, 1.0, 10),  # type: ignore[arg-type]
+            lambda: tenth.scale_int(0.5),  # type: ignore[arg-type]
+            lambda: tenth.div_pos_int(2.0),  # type: ignore[arg-type]
+            lambda: tenth.contains_frac(0.1),  # type: ignore[arg-type]
+            lambda: tenth + 0.1,  # type: ignore[operator]
+            lambda: 0.1 + tenth,  # type: ignore[operator]
+            lambda: tenth - 0.1,  # type: ignore[operator]
+            lambda: 0.1 - tenth,  # type: ignore[operator]
+            lambda: tenth * 0.1,  # type: ignore[operator]
+            lambda: 0.1 * tenth,  # type: ignore[operator]
+            lambda: tenth / 0.1,  # type: ignore[operator]
+            lambda: 0.1 / tenth,  # type: ignore[operator]
+            lambda: IV.from_real(True),  # type: ignore[arg-type]
+            lambda: IV.from_int(False),  # type: ignore[arg-type]
+            lambda: tenth + True,  # type: ignore[operator]
+        ):
+            with self.assertRaises(TypeError):
+                fn()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -16,11 +16,12 @@ import argparse
 import base64
 import json
 import os
+import re
 import subprocess
 import sys
 import urllib.request
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 DEFAULT_REPO = os.environ.get("LTS_REPO", "lefttosolve-bio/left-to-solve-biology")
 
@@ -64,20 +65,122 @@ def list_problem_ids(repo: str, repo_dir: Optional[Path] = None) -> List[str]:
     return sorted(e["name"][:-5] for e in entries if e["name"].endswith(".json"))
 
 
-def fetch_prs(repo: str, state: str, limit: int = 500) -> List[Dict[str, Any]]:
-    return run_gh_json([
-        "pr", "list", "--repo", repo, "--state", state, "--limit", str(limit),
-        "--json", "number,title,author,headRefName,url,createdAt",
-    ])
+_GQL_PR_STATES: Dict[str, str] = {
+    "open": "OPEN",
+    "merged": "MERGED",
+    "closed": "CLOSED, MERGED",
+    "all": "OPEN, CLOSED, MERGED",
+}
 
 
-def match_prs_for_problem(prs: List[Dict[str, Any]], problem_id: str) -> List[Dict[str, Any]]:
+def fetch_prs(repo: str, state: str, limit: Optional[int] = None) -> List[Dict[str, Any]]:
+    """Fetch PRs for ``repo`` using cursor-paginated GraphQL (no 500-PR cap)."""
+    if "/" not in repo:
+        raise ValueError(f"Expected 'owner/name' repository slug, got {repo!r}")
+    gql_states = _GQL_PR_STATES.get(state.lower())
+    if gql_states is None:
+        raise ValueError(f"Unsupported PR state {state!r}; expected one of {sorted(_GQL_PR_STATES)}")
+    if limit is not None and limit <= 0:
+        return []
+
+    owner, name = repo.split("/", 1)
+    query = (
+        "query($owner:String!,$name:String!,$first:Int!,$after:String){"
+        "repository(owner:$owner,name:$name){"
+        f"pullRequests(states:[{gql_states}],first:$first,after:$after,"
+        "orderBy:{field:CREATED_AT,direction:DESC}){"
+        "nodes{number title author{login} headRefName url createdAt}"
+        "pageInfo{hasNextPage endCursor}"
+        "}}}"
+    )
+
+    prs: List[Dict[str, Any]] = []
+    cursor: Optional[str] = None
+    while True:
+        page_size = 100 if limit is None else min(100, limit - len(prs))
+        cmd = [
+            "api", "graphql",
+            "-F", f"owner={owner}",
+            "-F", f"name={name}",
+            "-F", f"first={page_size}",
+            "-f", f"query={query}",
+        ]
+        if cursor is not None:
+            cmd.extend(["-F", f"after={cursor}"])
+        resp = run_gh_json(cmd)
+        if resp.get("errors"):
+            raise RuntimeError(f"GitHub GraphQL error: {resp['errors']}")
+        repo_data = (resp.get("data") or {}).get("repository")
+        if repo_data is None:
+            raise RuntimeError(f"Repository not found or inaccessible: {repo}")
+        pr_conn = repo_data.get("pullRequests") or {}
+        nodes = [node for node in (pr_conn.get("nodes") or []) if node]
+        prs.extend(nodes)
+        if limit is not None and len(prs) >= limit:
+            return prs[:limit]
+        page_info = pr_conn.get("pageInfo") or {}
+        if not page_info.get("hasNextPage") or not page_info.get("endCursor"):
+            break
+        cursor = page_info["endCursor"]
+    return prs
+
+
+def _strict_id_pattern(problem_id: str) -> re.Pattern[str]:
+    return re.compile(rf"(?<![A-Za-z0-9_-]){re.escape(problem_id)}(?![A-Za-z0-9_-])")
+
+
+def _segment_id_pattern(problem_id: str) -> re.Pattern[str]:
+    return re.compile(rf"(?<![A-Za-z0-9]){re.escape(problem_id)}(?![A-Za-z0-9])")
+
+
+def _has_longer_slug_in_text(text: str, problem_id: str) -> bool:
+    """True if ``problem_id`` appears in ``text`` only inside a longer slug (e.g. ``foo-bar``)."""
+    if _strict_id_pattern(problem_id).search(text):
+        return False
+    return bool(_segment_id_pattern(problem_id).search(text))
+
+
+def match_prs_for_problem(
+    prs: Sequence[Dict[str, Any]],
+    problem_id: str,
+    *,
+    all_problem_ids: Optional[Sequence[str]] = None,
+) -> List[Dict[str, Any]]:
+    strict_pat = _strict_id_pattern(problem_id)
+    seg_pat = _segment_id_pattern(problem_id)
+
+    longer_patterns: List[Tuple[re.Pattern[str], re.Pattern[str]]] = []
+    if all_problem_ids:
+        for oid in all_problem_ids:
+            if len(oid) > len(problem_id) and problem_id in oid:
+                longer_patterns.append((_strict_id_pattern(oid), _segment_id_pattern(oid)))
+
     matched = []
     for pr in prs:
         title = pr.get("title") or ""
         head = pr.get("headRefName") or ""
-        if problem_id in title or problem_id in head:
+
+        # 1. Exact slug match in title or branch (cannot collide with prefix/suffix IDs)
+        if strict_pat.search(title) or strict_pat.search(head):
             matched.append(pr)
+            continue
+
+        # 2. Fallback for hyphen-embedded branch names like oma/biology-<id>-<author>-1
+        if not seg_pat.search(head):
+            continue
+        if _has_longer_slug_in_text(title, problem_id):
+            continue
+        if any(l_strict.search(title) or l_seg.search(head) for l_strict, l_seg in longer_patterns):
+            continue
+        author_login = (pr.get("author") or {}).get("login") or ""
+        if author_login:
+            m_oma = re.match(
+                rf"^oma/[A-Za-z0-9_]+-(.+)-{re.escape(author_login)}(?:-|$)",
+                head,
+            )
+            if m_oma and m_oma.group(1) != problem_id:
+                continue
+        matched.append(pr)
     return matched
 
 
@@ -89,14 +192,17 @@ def inspect_single_problem(
     as_json: bool,
 ) -> int:
     prob = load_problem_json(repo, problem_id, repo_dir=repo_dir)
-    open_prs = run_gh_json([
-        "pr", "list", "--repo", repo, "--state", "open", "--search", problem_id, "--limit", "50",
-        "--json", "number,title,author,url,createdAt,body",
+    all_ids = list_problem_ids(repo, repo_dir=repo_dir)
+    raw_open = run_gh_json([
+        "pr", "list", "--repo", repo, "--state", "open", "--search", problem_id, "--limit", "200",
+        "--json", "number,title,author,headRefName,url,createdAt,body",
     ])
-    merged_prs = run_gh_json([
-        "pr", "list", "--repo", repo, "--state", "merged", "--search", problem_id, "--limit", "50",
-        "--json", "number,title,author,url,mergedAt",
+    raw_merged = run_gh_json([
+        "pr", "list", "--repo", repo, "--state", "merged", "--search", problem_id, "--limit", "200",
+        "--json", "number,title,author,headRefName,url,mergedAt",
     ])
+    open_prs = match_prs_for_problem(raw_open, problem_id, all_problem_ids=all_ids)
+    merged_prs = match_prs_for_problem(raw_merged, problem_id, all_problem_ids=all_ids)
     desk = fetch_desk_board(problem_id) if with_desk else None
 
     payload = {
@@ -173,8 +279,8 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     rows: List[Dict[str, Any]] = []
     for pid in problem_ids:
-        m = match_prs_for_problem(merged_prs, pid)
-        o = match_prs_for_problem(open_prs, pid)
+        m = match_prs_for_problem(merged_prs, pid, all_problem_ids=problem_ids)
+        o = match_prs_for_problem(open_prs, pid, all_problem_ids=problem_ids)
         if args.unmerged and len(m) > 0:
             continue
         if args.max_open is not None and len(o) > args.max_open:
