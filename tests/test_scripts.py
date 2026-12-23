@@ -501,6 +501,19 @@ class TestStandaloneExample(unittest.TestCase):
         self.assertIn("interval", data)
         self.assertEqual(len(data["interval"]), 2)
 
+    def test_benchmark_isolated_mode(self) -> None:
+        proc = subprocess.run(
+            [sys.executable, "-I", str(ROOT / "examples" / "benchmark_cert.py")],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        last = [line.strip() for line in proc.stdout.splitlines() if line.strip()][-1]
+        data = json.loads(last)
+        self.assertEqual(data["cases"], 4)
+        self.assertTrue(data["guards"]["float_input_rejected"])
+        self.assertTrue(data["guards"]["singular_jacobian_rejected"])
+
 
 if __name__ == "__main__":
     unittest.main()

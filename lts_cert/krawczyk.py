@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from fractions import Fraction
-from typing import Callable, List, Optional, Sequence, Tuple, Union
+from typing import Any, Callable, List, Optional, Sequence, Tuple, Union
 
 from .dyadic_iv import (
     DyadicContext,
@@ -416,7 +416,7 @@ def self_test_krawczyk(prec: int = 200) -> None:
     # System: x^2 + y^2 - 2 = 0, x^2 - y - 0.5 = 0
     # Exact root in first quadrant: y = (-1 + sqrt(11))/2? Wait: x^2 = y + 1/2 => y^2 + y - 3/2 = 0
     # => y = (-1 + sqrt(7))/2 ~ 0.82287565553229529525..., x = sqrt(y + 1/2) ~ 1.1501633168956031...
-    def sys(z):
+    def sys(z: Sequence[Any]) -> List[Any]:
         x, y = z
         return [
             x.sqr() + y.sqr() - 2,

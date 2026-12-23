@@ -6,6 +6,60 @@ and agent playbooks for solving open problems on [Left to Solve](https://lefttos
 Built by [Bright Burrow Labs](https://brightburrowlabs.com) from lessons learned across
 11 featured Lean 4 and certified computational results (12 PRs across `lefttosolve-bio/left-to-solve-biology` and `lefttosolve2/open-math-agents`).
 
+### 1-Command Quickstart (Zero Dependencies, Offline)
+
+```bash
+git clone https://github.com/brightburrow/lefttosolve-toolkit.git && cd lefttosolve-toolkit && python3 -m unittest discover -s tests -v && python3 -I examples/certify_circle_hyperbola.py && python3 -I examples/benchmark_cert.py
+```
+
+Or install `lts_cert` as an editable zero-dependency package (`pip install --no-build-isolation -e .`).
+
+---
+
+## Reproducible Verification Benchmark (`lts_cert`)
+
+Reproduce directly under isolated mode (`python3 -I examples/benchmark_cert.py`, zero third-party packages, zero IEEE-754 floats in any proof step):
+
+| System | Dim | Prec (bits) | Radius | `q` upper bound | Inclusion ratio | Median ms (5 runs) |
+|---|---:|---:|---:|---:|---:|---:|
+| 1D root: `x^2 - 2 = 0` | 1 | 256 | `1e-20` | `7.0711e-21` | `3.9884e-20` | ~0.05 |
+| 2D circle-hyperbola (`prec=256`) | 2 | 256 | `1e-20` | `2.2678e-20` | `6.7438e-15` | ~0.10 |
+| 2D circle-hyperbola (`prec=512`) | 2 | 512 | `1e-40` | `2.2678e-40` | `4.6783e-16` | ~0.16 |
+| 3D coupled `sqrt` system (`prec=256`) | 3 | 256 | `1e-15` | `9.7708e-16` | `9.7708e-16` | ~0.15 |
+
+Built-in negative safety guards verified in the same command:
+- `IV.from_real(0.1, prec=128)` → raises `TypeError` (blocks silent binary-float leaks).
+- `krawczyk_certify(lambda z: [z[0].sqr()], center=["0"], ...)` → raises `KrawczykError` (rejects singular double roots / false centers).
+
+---
+
+## Failure-Trace Case Studies (Before vs. After)
+
+### Case Study 1 — Lean 4 Finite-Time Blow-Up Vacuity (`nimfa-sis-decay-complete-graph-bound`, PR #254)
+
+- **What broke in the baseline formalization:** Earlier statement PR #76 quantified the NIMFA SIS differential equation with `HasDerivAt` over **all `t : ℝ`** (including `t < 0`):
+  ```lean
+  -- BEFORE (vacuous for every graph with an edge and τ > 0):
+  ∀ t : ℝ, ∀ i, HasDerivAt (fun s => v s i) (τ * (1 - v t i) * ∑ j, A i j * v t j - v t i) t
+  ```
+- **Failure trace caught by `playbooks/REDTEAM_LEAN.md` Step 1 (Non-Vacuity):**
+  - Instantiating the explicit tight test case on the complete graph `K_n` at threshold `τ = τ_c` from all-infected `v(0) = 1` gives `v(t) = 1 / (1 + t)`, which **blows up at `t = -1 < 0`**.
+  - Because no global `t : ℝ` solution exists from `v(0) = 1`, the hypothesis set is empty and **any conclusion (even `False`) becomes vacuously provable** while passing `lake build` and `sorry`-free checks.
+- **Harness / verifier fix:**
+  - `playbooks/REDTEAM_LEAN.md` mandates an explicit non-vacuity instantiation check on every ODE/DDE statement before leasing or submitting, and `scripts/lts_ci_check.py` gates static axiom/`sorry`/`native_decide` integrity locally.
+  - **AFTER (`left-to-solve-biology` PR #254):** restricted the ODE strictly to `t ≥ 0` via `HasDerivWithinAt ... (Set.Ici 0) t`, restoring non-vacuity on `K_n`, making the spectral threshold hypothesis `τ · (xᵀ A x) ≤ xᵀ x` indispensable, and proving the full-graph `y(t) ≤ 1 / (1 + t)` decay envelope with zero `sorry` and zero custom axioms.
+
+### Case Study 2 — Missing Supercriticality Hypothesis in Multi-Type SIR (`multitype-final-size-detailed-balance-k3`, PR #111)
+
+- **What broke in prior formalizations:** Open statement PRs #49 and #82 asserted strict positivity (`∀ i, 0 < τ i`) for every interior maximizer of the 3-type detailed-balance SIR final-size problem without requiring supercriticality (`∃ i, 1 < r i`).
+- **Counterexample caught during adversarial audit:** Setting `π_i = 1/3`, `r_i = 1/2`, and `M_ij = 1/6 > 0` yields `τ' = 0` for every admissible matrix, so `M` is an interior maximizer with `τ = 0`—refuting `∀ i, 0 < τ i`.
+- **After (PR #111):** Explicitly split the theorem into subcritical (`∀ i, r i ≤ 1 → ∀ i, τ i = 0`) and supercritical (`∃ i, 1 < r i → ∀ i, 0 < τ i ∧ ...`) regimes without adding hidden restrictions on `r`, alongside a proof of existence/uniqueness of the greatest fixed point.
+
+### Case Study 3 — Silent Float Leaks & Singular-Jacobian Traps in Certified Python (`lts_cert`)
+
+- **What breaks in naive Python scripts:** Passing IEEE-754 `0.1` (`3602879701896397 / 2^55 ≠ 1/10`) silently corrupts exact rational certificates, and unguarded Newton refinement can converge near a degenerate/singular center where `DF(z*)` is rank-deficient.
+- **After (`lts_cert/dyadic_iv.py` + `lts_cert/krawczyk.py` + `scripts/lts_ci_check.py`):** `_to_exact_fraction` rejects `float` and `bool` at construction time (`TypeError`), `krawczyk_certify` certifies both `q = ||I - R [DF(X)]||_inf < 1` and `(eta + q*Delta)/Delta < 1` in exact integers, and `scripts/lts_ci_check.py` executes candidate `run.py` files under isolated `python3 -I` and verifies exact rational containment against `claim.json`.
+
 ---
 
 ## Why This Repo Exists
@@ -43,7 +97,10 @@ lefttosolve-toolkit/
 │   ├── REDTEAM_CERTIFIED.md      # Adversarial Red-Team prompt for certified scripts
 │   └── REDTEAM_LEAN.md           # Adversarial Red-Team prompt for Lean 4 proofs
 ├── examples/
-│   └── certify_circle_hyperbola.py
+│   ├── certify_circle_hyperbola.py
+│   └── benchmark_cert.py         # Reproducible multi-system Krawczyk & guard benchmark
+├── pyproject.toml                # Zero-dependency PEP 621 package metadata
+├── .github/workflows/ci.yml      # Python 3.10 & 3.12 CI (unittest + isolated examples)
 └── tests/                        # Unit & integration test suite (unittest, stdlib only)
 ```
 

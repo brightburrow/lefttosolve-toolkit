@@ -14,10 +14,13 @@ Run in isolated mode from anywhere:
     python3 -I examples/certify_circle_hyperbola.py
 """
 
+from __future__ import annotations
+
 from fractions import Fraction
 import json
 from pathlib import Path
 import sys
+from typing import Any, List, Sequence
 
 # Allow isolated-mode (`python3 -I`) execution directly from a checkout
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -25,7 +28,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from lts_cert import krawczyk_certify, self_test_dyadic_iv, self_test_krawczyk
 
 
-def system(z):
+def system(z: Sequence[Any]) -> List[Any]:
+    """Evaluate the 2D circle-hyperbola residual ``F(x, y)`` in ``IV`` or ``AD``."""
     x, y = z
     return [
         x.sqr() + y.sqr() - 2,

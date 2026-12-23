@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lefttosolve-toolkit"
+version = "0.2.0"
+description = "Zero-dependency CLI utilities, pure-stdlib dyadic interval & Krawczyk verification primitives, and adversarial audit playbooks for Left to Solve."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+authors = [
+  { name = "Bright Burrow Labs" },
+]
+keywords = ["interval-arithmetic", "krawczyk", "formal-verification", "lean4", "certified-computation"]
+dependencies = []
+
+[project.urls]
+Homepage = "https://brightburrowlabs.com"
+Repository = "https://github.com/brightburrow/lefttosolve-toolkit"
+
+[tool.setuptools.packages.find]
+include = ["lts_cert*"]
