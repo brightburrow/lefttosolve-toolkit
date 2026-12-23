@@ -4,7 +4,7 @@ Reusable CLI utilities, pure-stdlib rigorous interval/Krawczyk verification prim
 and agent playbooks for solving open problems on [Left to Solve](https://lefttosolve.com).
 
 Built by [Bright Burrow Labs](https://brightburrowlabs.com) from lessons learned across
-10 green Lean 4 and certified computational PRs on `lefttosolve-bio/left-to-solve-biology`.
+11 featured Lean 4 and certified computational results (12 PRs across `lefttosolve-bio/left-to-solve-biology` and `lefttosolve2/open-math-agents`).
 
 ---
 
